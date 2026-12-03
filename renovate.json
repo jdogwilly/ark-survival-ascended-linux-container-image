@@ -21,8 +21,7 @@
       "matchStrings": [
         "#\\s*renovate:\\s*suite=(?<suite>\\S+)\\s+depName=(?<depName>\\S+)\\s*\\nARG\\s+[A-Z0-9_]+=\"(?<currentValue>[^\"]+)\""
       ],
-      "datasourceTemplate": "deb",
-      "registryUrlTemplate": "https://archive.ubuntu.com/ubuntu?suite={{suite}}&components=main,universe,multiverse,restricted&binaryArch=amd64"
+      "datasourceTemplate": "deb"
     },
     {
       "customType": "regex",
@@ -39,6 +38,15 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "Ubuntu apt pins: look in the release pocket and in noble-updates/noble-security. Only the newest build of each package stays in the archive, so a pin that Renovate can't see updates for breaks the build as soon as Ubuntu ships a fix (this happened to ca-certificates).",
+      "matchDatasources": ["deb"],
+      "registryUrls": [
+        "https://archive.ubuntu.com/ubuntu?suite=noble&components=main,universe,multiverse,restricted&binaryArch=amd64",
+        "https://archive.ubuntu.com/ubuntu?suite=noble-updates&components=main,universe,multiverse,restricted&binaryArch=amd64",
+        "https://archive.ubuntu.com/ubuntu?suite=noble-security&components=main,universe,multiverse,restricted&binaryArch=amd64"
+      ]
+    },
     {
       "description": "Auto-bump VERSION file for image-impacting changes",
       "matchFileNames": ["Dockerfile", "root/**"],

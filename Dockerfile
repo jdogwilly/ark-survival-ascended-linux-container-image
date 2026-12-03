@@ -66,7 +66,7 @@ ARG TAR_VERSION="1.35+dfsg-3ubuntu0.4"
 # renovate: suite=noble depName=unzip
 ARG UNZIP_VERSION="6.0-28ubuntu4.1"
 # renovate: suite=noble depName=ca-certificates
-ARG CA_CERTS_VERSION="20260816ubuntu0.24.04.2"
+ARG CA_CERTS_VERSION="20261130ubuntu0.24.04.1"
 # renovate: suite=noble depName=libfreetype6
 ARG LIBFREETYPE6_VERSION="2.13.2+dfsg-1ubuntu0.2"
 # renovate: suite=noble depName=procps
