@@ -68,7 +68,7 @@ jobs:
 
       - name: Commit checksum file
         if: steps.check-checksum.outputs.exists == 'false'
-        uses: stefanzweifel/git-auto-commit-action@4dc6a2eaa28d93d9006234eba20f1ae71db6dced # v7
+        uses: stefanzweifel/git-auto-commit-action@ba8f12b1ba51822476f48735ae8e6308bd9f8be6 # v7
         with:
           commit_message: "chore: add SHA512 checksum for Proton ${{ steps.extract-version.outputs.version }}"
           commit_user_name: "jdogwilly-renovate[bot]"
