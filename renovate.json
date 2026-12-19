@@ -37,6 +37,8 @@
       "extractVersionTemplate": "^GE-Proton(?<version>.+)$"
     }
   ],
+  "schedule": ["* * * * 1"],
+  "separateMajorMinor": false,
   "packageRules": [
     {
       "description": "Ubuntu apt pins: look in the release pocket and in noble-updates/noble-security. Only the newest build of each package stays in the archive, so a pin that Renovate can't see updates for breaks the build as soon as Ubuntu ships a fix (this happened to ca-certificates).",
@@ -55,6 +57,32 @@
         "fileFilters": ["VERSION"],
         "executionMode": "branch"
       }
+    },
+    {
+      "description": "Group all GitHub Action version updates together",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "groupName": "GitHub Actions",
+      "groupSlug": "github-actions"
+    },
+    {
+      "description": "Group all Docker image updates together",
+      "matchManagers": ["docker"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "groupName": "Docker Images",
+      "groupSlug": "docker-images"
+    },
+    {
+      "description": "Group all Debian/Ubuntu apt package updates together",
+      "matchManagers": ["custom.regex"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "groupName": "Ubuntu Packages",
+      "groupSlug": "ubuntu-packages"
+    },
+    {
+      "description": "Separate major versions for manual review",
+      "matchUpdateTypes": ["major"],
+      "separateMinorPatch": true
     }
   ]
 }
