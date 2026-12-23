@@ -420,6 +420,28 @@ docker exec -t asa-server asa-ctrl rcon --exec 'saveworld'
 
 **NOTE:** As opposed to ingame cheat commands, you must not put `admincheat` or `cheat` in front of the command.
 
+### Stopping and restarting
+
+`docker stop` saves the world and exits the game cleanly. Give it time, or Docker kills the server after 10 seconds: set `stop_grace_period: 5m` in compose (the example file does) or use `docker stop -t 300`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `STOP_WARN_SECONDS` | `0` | Warn players in chat and wait this long before saving. Skipped when nobody is online |
+| `STOP_KILL_SECONDS` | `90` | How long a server that does not answer gets to exit before it is killed |
+| `ASA_UPDATE_KEY` | | When set, the game is only updated from Steam if this value changed since the last update. Restarts are then fast and stay on the same game version. An incomplete installation, a crash soon after the start or a frozen server still triggers a file check |
+| `MIN_UPTIME_SECONDS` | `900` | A game that ends sooner than this counts as "a crash soon after the start" |
+| `STEAMCMD_TIMEOUT` | `3600` | Seconds one SteamCMD attempt may take |
+
+If Steam is unreachable, the version that is already installed is started. Passwords are replaced by `****` in the container log.
+
+`asa-ctrl` has three commands for scripts and probes:
+
+```bash
+asa-ctrl alive            # fails when the process is gone or a frozen server no longer answers RCON
+asa-ctrl players          # number of players, "unknown" or "unresponsive"
+asa-ctrl stop --warn 60   # warn, save the world, exit the game
+```
+
 ### Health Checks
 
 The container includes built-in health checks for both Docker and Kubernetes deployments. There are two types of health checks available:

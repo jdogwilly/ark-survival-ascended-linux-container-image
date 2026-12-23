@@ -2,6 +2,7 @@ version: "3.3"
 services:
   asa-server:
     container_name: asa-server
+    stop_grace_period: 5m # time to save the world on "docker stop"
     hostname: asa-server
     image: "ghcr.io/jdogwilly/asa-linux-server:latest"
     tty: true
