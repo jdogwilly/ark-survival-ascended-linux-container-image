@@ -96,6 +96,50 @@ setup; stub "$ASA_HOME/steamcmd/steamcmd.sh" 'echo steamcmd >>"$T/calls"; exec s
 start; until_called '^game'; touch "$T/quit"; finish
 check "SteamCMD hangs: gives up and starts the installed version" "$calls" "steamcmd|steamcmd|game|"
 
+# A damaged download state: SteamCMD works again only once it is gone
+damaged() { # what SteamCMD does while the state is damaged
+  setup; mkdir -p "$files/steamapps/downloading" "$files/steamapps/compatdata/keep"
+  echo '"StateFlags" "1026"' >"$files/steamapps/appmanifest_2430930.acf"
+  stub "$ASA_HOME/steamcmd/steamcmd.sh" "echo steamcmd >>\"\$T/calls\"
+    [ -e '$files/steamapps/downloading' ] || { echo '\"StateFlags\" \"4\"' >'$files/steamapps/appmanifest_2430930.acf'; exit 0; }
+    $1"
+}
+damaged 'exec sleep 30'
+for _ in 1 2; do start; until_called '^steamcmd'; kill -TERM "$pid"; finish; done
+start; until_called '^game'; touch "$T/quit"; finish
+check "stuck update: repaired after two restarts" "$calls" "steamcmd|game|"
+check "stuck update: keeps the Wine prefixes" "$(cd "$files/steamapps/compatdata" && echo ./*)" "./2430930 ./keep"
+check "stuck update: the count starts over" "$([ -e "$files/.update-attempts" ] || echo gone)" gone
+
+damaged 'echo "Error! App 2430930 state is 0x402 after update job."; exit 8'; export STEAMCMD_MAX_RETRIES=3
+start; until_called '^game'; touch "$T/quit"; finish
+check "failing update: repaired on the third attempt" "$calls" "steamcmd|steamcmd|steamcmd|game|"
+
+# An old installation: Steam knows an update, but denies access to the manifest of the installed build
+outdated() { # what SteamCMD does without the old manifest
+  setup; export STEAMCMD_MAX_RETRIES=4
+  stub "$ASA_HOME/steamcmd/steamcmd.sh" "echo steamcmd >>\"\$T/calls\"; m='$files/steamapps/appmanifest_2430930.acf'
+    if [ -e \"\$m\" ] && ! grep -q 1026 \"\$m\"; then echo '\"StateFlags\" \"6\"' >\"\$m\"
+      echo \"Error! App '2430930' state is 0x6 after update job.\"; exit 8; fi
+    $1"
+  start; until_called '^game'; touch "$T/quit"; finish
+}
+outdated "echo '\"StateFlags\" \"4\"' >\"\$m\""
+check "outdated installation: updated on the third attempt" "$calls" "steamcmd|steamcmd|steamcmd|game|"
+fails="echo '\"StateFlags\" \"1026\"' >\"\$m\"; echo 'state is 0x402 after update job'; exit 8"
+outdated "$fails"
+check "outdated installation: started if the repair fails too" "$calls" "steamcmd|steamcmd|steamcmd|steamcmd|game|"
+outdated "echo ' Update state (0x81) verifying update, progress: 5.00'; $fails" >/dev/null
+check "outdated installation: not started once files were replaced" "$code $calls" "203 steamcmd|steamcmd|steamcmd|steamcmd|"
+
+damaged 'echo "FAILED (No Connection)"; exit 5'; export STEAMCMD_MAX_RETRIES=4; start; finish
+check "Steam outage: keeps a partial download" "$code $(cd "$files/steamapps" && echo ./*)" \
+  "203 ./appmanifest_2430930.acf ./compatdata ./downloading"
+
+setup; stub "$ASA_HOME/steamcmd/steamcmd.sh" 'echo steamcmd >>"$T/calls"; exec sleep 30'; export STEAMCMD_TIMEOUT=1 STEAMCMD_MAX_RETRIES=4
+start; until_called '^game'; touch "$T/quit"; finish
+check "stuck update: an intact installation is not touched" "$(cat "$files/steamapps/appmanifest_2430930.acf")" '"StateFlags"		"4"'
+
 setup; FREE_KB=1 start; until_called '^game'; touch "$T/quit"; finish
 check "disk: low space does not stop an installed game" "$calls" "steamcmd|game|"
 rm "$files/steamapps/appmanifest_2430930.acf"; rm "$T/calls"; FREE_KB=1 start; wait "$pid"

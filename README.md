@@ -431,8 +431,9 @@ docker exec -t asa-server asa-ctrl rcon --exec 'saveworld'
 | `ASA_UPDATE_KEY` | | When set, the game is only updated from Steam if this value changed since the last update. Restarts are then fast and stay on the same game version. An incomplete installation, a crash soon after the start or a frozen server still triggers a file check |
 | `MIN_UPTIME_SECONDS` | `900` | A game that ends sooner than this counts as "a crash soon after the start" |
 | `STEAMCMD_TIMEOUT` | `3600` | Seconds one SteamCMD attempt may take |
+| `STEAMCMD_AUTO_CLEANUP` | `true` | Repair an update that keeps failing by discarding its download state |
 
-If Steam is unreachable, the version that is already installed is started. Passwords are replaced by `****` in the container log.
+If Steam is unreachable, the version that is already installed is started. If an update hangs or fails twice in a row, the third attempt discards the unfinished download and checks the game files again. This also counts across container restarts. Passwords are replaced by `****` in the container log.
 
 `asa-ctrl` has three commands for scripts and probes:
 

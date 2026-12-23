@@ -231,12 +231,24 @@ STEAMCMD_TIMEOUT="${STEAMCMD_TIMEOUT:-3600}"
 # Restarts after a crash are then fast, need no internet and stay on the same game version.
 ASA_UPDATE_KEY="${ASA_UPDATE_KEY:-}"
 UPDATE_MARKER="$SERVER_FILES_DIR/.last-update-key"
+# Counts the update attempts that hung, were cut off or failed on the files since the last success.
+# Kept on the volume: a hang often ends with a container restart, which would reset a count in memory.
+UPDATE_ATTEMPTS="$SERVER_FILES_DIR/.update-attempts"
 # A game that ends sooner than this gets its files checked on the next start
 MIN_UPTIME_SECONDS="${MIN_UPTIME_SECONDS:-900}"
 
-# Whether a complete installation exists. Steam sets state 4 once every file is in place.
+APPMANIFEST="$SERVER_FILES_DIR/steamapps/appmanifest_2430930.acf"
+# Copy of the manifest of a complete installation, kept while a repair is tried. Not on the volume:
+# after a restart nobody knows whether the repair already changed game files.
+APPMANIFEST_COPY="${TMPDIR:-/tmp}/appmanifest_before_repair.acf"
+
+app_state() {
+  sed -nE 's/^[[:space:]]*"StateFlags"[[:space:]]+"([0-9]+)".*/\1/p' "$APPMANIFEST" 2>/dev/null | head -1
+}
+
+# Whether a complete installation exists. 4 is "fully installed", 6 is the same with an update waiting.
 game_installed() {
-  grep -qE '"StateFlags"[[:space:]]+"4"' "$SERVER_FILES_DIR/steamapps/appmanifest_2430930.acf" 2>/dev/null
+  [[ "$(app_state)" =~ ^(4|6)$ ]]
 }
 
 update_needed() {
@@ -332,6 +344,25 @@ cleanup_steam_directory() {
   fi
 }
 
+# Every third attempt in a row starts without the download state of the earlier ones. Two known cases
+# never recover otherwise: a damaged download, and an installation so old that Steam denies access to
+# its manifest (error 0x6, wrongly reported as "No connection"). State 4 means that Steam never got
+# as far as finding an update, so there is nothing to repair.
+count_update_attempt() {
+  local attempts
+  attempts="$(cat "$UPDATE_ATTEMPTS" 2>/dev/null)"
+  [[ "$attempts" =~ ^[0-9]+$ ]] || attempts=0
+  if [ "$attempts" -ge 2 ] && [ "$(app_state)" != 4 ]; then
+    log_warning "The last $attempts update attempts did not finish"
+    game_installed && cp "$APPMANIFEST" "$APPMANIFEST_COPY"
+    cleanup_appmanifest
+    attempts=0
+  else
+    attempts=$((attempts + 1))
+  fi
+  echo "$attempts" >"$UPDATE_ATTEMPTS"
+}
+
 run_steamcmd() {
   timeout --kill-after=30 "$STEAMCMD_TIMEOUT" \
     ./steamcmd.sh +force_install_dir "$SERVER_FILES_DIR" +login anonymous +app_update 2430930 validate +quit 2>&1 |
@@ -351,6 +382,10 @@ run_steamcmd_with_retry() {
   while [ "$attempt" -le "$max_retries" ]; do
     log_info "Attempt $attempt of $max_retries"
 
+    local attempts_before
+    attempts_before="$(cat "$UPDATE_ATTEMPTS" 2>/dev/null)"
+    count_update_attempt
+
     # Run SteamCMD and capture output
     cd "$ASA_HOME"/steamcmd
     run_child run_steamcmd
@@ -362,12 +397,23 @@ run_steamcmd_with_retry() {
       local error_code=$(detect_steamcmd_error "$STEAMCMD_LOG")
       if [ "$error_code" = "none" ]; then
         log_success "SteamCMD completed successfully!"
+        rm -f "$UPDATE_ATTEMPTS"
         return 0
       else
         log_warning "SteamCMD reported error state: $error_code"
       fi
     else
       log_warning "SteamCMD exited with code: $exit_code"
+    fi
+
+    # Once game files are being replaced, the old version is no longer complete. SteamCMD does not
+    # always print "committing", so the step before it counts too.
+    grep -qE '\) (verifying update|committing)' "$STEAMCMD_LOG" && rm -f "$APPMANIFEST_COPY"
+
+    # It ended by itself without working on the files, for example because Steam is down. That says
+    # nothing about the download state, and repeating it must not throw a partial download away.
+    if [[ "$exit_code" != 124 && "$exit_code" != 137 ]] && ! grep -q "after update job" "$STEAMCMD_LOG"; then
+      echo "$attempts_before" >"$UPDATE_ATTEMPTS"
     fi
 
     # Detect specific error
@@ -475,7 +521,7 @@ else
   log_info "This may take a while depending on your internet connection..."
   if run_steamcmd_with_retry; then
     [ -n "$ASA_UPDATE_KEY" ] && echo "$ASA_UPDATE_KEY" > "$UPDATE_MARKER"
-  elif game_installed; then
+  elif game_installed || { [ -f "$APPMANIFEST_COPY" ] && cp "$APPMANIFEST_COPY" "$APPMANIFEST"; }; then
     # A Steam outage must not keep a working server down
     log_warning "Update failed - starting the version that is already installed"
   else
