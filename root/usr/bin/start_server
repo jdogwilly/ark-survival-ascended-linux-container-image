@@ -31,6 +31,98 @@ log_warning() {
 }
 
 # ============================================================================
+# Secrets, Signals and Child Processes
+# ============================================================================
+
+# Overridable so that tests/start_server.test.sh can run this script outside the container
+ASA_HOME="${ASA_HOME:-/home/gameserver}"
+ASA_CTRL="${ASA_CTRL:-/usr/local/bin/asa-ctrl}"
+
+# Interpolate environment variables in ASA_START_PARAMS
+# This allows using ${ENV_VAR} syntax in start parameters for secrets
+ASA_START_PARAMS=$(envsubst <<< "$ASA_START_PARAMS")
+
+# Hides the passwords in everything this script and the game print. The game logs its full
+# command line, so masking only our own messages would not be enough.
+mask_secrets() {
+  local script='s/((Server|ServerAdmin|Spectator)Password=)("[^"]*"|[^? "]*)/\1****/gI'
+  local value
+  for value in "$SERVER_PASSWORD" "$ADMIN_PASSWORD"; do
+    # Masking a very short value would garble unrelated text
+    if [ "${#value}" -ge 6 ]; then
+      script+=";s/$(sed 's/[][\/.*^$+?(){}|]/\\&/g' <<< "$value")/****/g"
+    fi
+  done
+  # Ends when the output closes, not on the signals sent to stop the server
+  trap '' TERM INT
+  exec sed -u -E "$script"
+}
+exec > >(mask_secrets) 2>&1
+MASK_PID=$!
+
+finish() {
+  # Let the last lines through the filter before the container ends
+  exec >&- 2>&-
+  # Not longer than 5 seconds: leftover Wine processes can keep the output open
+  for _ in {1..50}; do
+    kill -0 "$MASK_PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  exit "$1"
+}
+
+# Seconds players are warned in chat before a stop
+STOP_WARN_SECONDS="${STOP_WARN_SECONDS:-0}"
+# Seconds a server that does not respond gets to exit by itself
+STOP_KILL_SECONDS="${STOP_KILL_SECONDS:-90}"
+STOPPING=0
+GAME_PID=""
+CHILD_PID=""
+
+# Bash runs a trap only once the foreground command ends. Without this, a stop during a long
+# download is ignored until the container is killed.
+run_child() {
+  "$@" &
+  CHILD_PID=$!
+  wait "$CHILD_PID"
+  local code=$?
+  CHILD_PID=""
+  return "$code"
+}
+
+on_stop() {
+  # A second signal must not start a second shutdown
+  trap '' TERM INT
+  STOPPING=1
+  if [ -z "$GAME_PID" ]; then
+    log_info "Stop requested before the game started"
+    [ -n "$CHILD_PID" ] && kill "$CHILD_PID" 2>/dev/null
+    finish 143
+  fi
+  kill -0 "$GAME_PID" 2>/dev/null || return
+  log_info "Stop requested - saving the world"
+  if "$ASA_CTRL" stop --warn "$STOP_WARN_SECONDS"; then
+    log_success "World saved - waiting for the game to exit"
+  else
+    # Either it is frozen, or someone already sent DoExit and it is shutting down right now.
+    # Killing it in the second case could damage the save, so give it time first.
+    log_warning "The server does not respond - killing it in ${STOP_KILL_SECONDS}s unless it exits"
+    local end=$((SECONDS + STOP_KILL_SECONDS))
+    while kill -0 "$GAME_PID" 2>/dev/null; do
+      if [ "$SECONDS" -ge "$end" ]; then break; fi
+      sleep 1
+    done
+    kill -0 "$GAME_PID" 2>/dev/null || return
+    log_warning "Killing the frozen server without a save"
+    # Damaged game files may be the reason, so check them on the next start
+    rm -f "$UPDATE_MARKER"
+    pkill -KILL -f 'ArkAscendedServer|AsaApiLoader'
+    kill "$GAME_PID" 2>/dev/null
+  fi
+}
+trap on_stop TERM INT
+
+# ============================================================================
 # Config Management Helper Functions
 # ============================================================================
 
@@ -55,7 +147,7 @@ except Exception as e:
 
 copy_config_files() {
   local config_source="/config"
-  local config_dest="/home/gameserver/server-files/ShooterGame/Saved/Config/WindowsServer"
+  local config_dest="$ASA_HOME/server-files/ShooterGame/Saved/Config/WindowsServer"
 
   # Check if source directory exists
   if [ ! -d "$config_source" ]; then
@@ -117,8 +209,8 @@ copy_config_files() {
 if [ "$ENABLE_DEBUG" = "1" ]; then
   log_warning "Debug mode enabled - container will sleep indefinitely"
   log_info "To access the container, use: docker exec -ti <container-name> bash"
-  sleep 999999999999
-  exit 0
+  run_child sleep infinity
+  finish 0
 fi
 
 # ============================================================================
@@ -129,9 +221,29 @@ fi
 STEAMCMD_MAX_RETRIES="${STEAMCMD_MAX_RETRIES:-10}"
 STEAMCMD_RETRY_DELAY="${STEAMCMD_RETRY_DELAY:-5}"
 STEAMCMD_AUTO_CLEANUP="${STEAMCMD_AUTO_CLEANUP:-true}"
-STEAMCMD_LOG="/tmp/steamcmd_last_run.log"
-SERVER_FILES_DIR="/home/gameserver/server-files"
-STEAM_DIR="/home/gameserver/Steam"
+STEAMCMD_LOG="${TMPDIR:-/tmp}/steamcmd_last_run.log"
+SERVER_FILES_DIR="$ASA_HOME/server-files"
+STEAM_DIR="$ASA_HOME/Steam"
+
+# Seconds one SteamCMD attempt may take. It resumes on the next attempt.
+STEAMCMD_TIMEOUT="${STEAMCMD_TIMEOUT:-3600}"
+# When set, the game is updated only if this value differs from the last successful update.
+# Restarts after a crash are then fast, need no internet and stay on the same game version.
+ASA_UPDATE_KEY="${ASA_UPDATE_KEY:-}"
+UPDATE_MARKER="$SERVER_FILES_DIR/.last-update-key"
+# A game that ends sooner than this gets its files checked on the next start
+MIN_UPTIME_SECONDS="${MIN_UPTIME_SECONDS:-900}"
+
+# Whether a complete installation exists. Steam sets state 4 once every file is in place.
+game_installed() {
+  grep -qE '"StateFlags"[[:space:]]+"4"' "$SERVER_FILES_DIR/steamapps/appmanifest_2430930.acf" 2>/dev/null
+}
+
+update_needed() {
+  [ -z "$ASA_UPDATE_KEY" ] && return 0
+  game_installed || return 0
+  [ "$(cat "$UPDATE_MARKER" 2>/dev/null)" != "$ASA_UPDATE_KEY" ]
+}
 
 # Function to check available disk space
 check_disk_space() {
@@ -142,11 +254,16 @@ check_disk_space() {
   log_info "Checking available disk space..."
   log_info "Available: ${available_gb}GB | Required: ${required_gb}GB"
 
+  if [ "$available_gb" -lt "$required_gb" ] && game_installed; then
+    log_warning "Less than ${required_gb}GB free. Continuing, because the game is already installed"
+    return
+  fi
+
   if [ "$available_gb" -lt "$required_gb" ]; then
     log_error "Insufficient disk space!"
     log_error "ARK: Survival Ascended requires at least ${required_gb}GB free space."
     log_error "Please free up disk space and try again."
-    exit 202
+    finish 202
   fi
 
   log_success "Disk space check passed (${available_gb}GB available)"
@@ -206,14 +323,20 @@ cleanup_steam_directory() {
   if [ "$STEAMCMD_AUTO_CLEANUP" = "true" ]; then
     log_info "Cleaning up potentially corrupted Steam directory..."
     if [ -d "$STEAM_DIR" ]; then
-      # Note: This will fail on emptyDir volumes with "Device or resource busy"
-      # but we keep it for compatibility with non-Kubernetes deployments
-      rm -rf "$STEAM_DIR" 2>/dev/null || log_warning "Could not remove Steam directory (may be mounted)"
+      # Keep Proton: it is not part of the problem, and the server cannot start without it
+      find "$STEAM_DIR" -mindepth 1 -maxdepth 1 ! -name compatibilitytools.d -exec rm -rf {} +
       log_info "Steam directory cleanup attempted"
     fi
   else
     log_warning "Auto-cleanup disabled. Set STEAMCMD_AUTO_CLEANUP=true to enable."
   fi
+}
+
+run_steamcmd() {
+  timeout --kill-after=30 "$STEAMCMD_TIMEOUT" \
+    ./steamcmd.sh +force_install_dir "$SERVER_FILES_DIR" +login anonymous +app_update 2430930 validate +quit 2>&1 |
+    tee "$STEAMCMD_LOG"
+  return "${PIPESTATUS[0]}"
 }
 
 # Function to run SteamCMD with retry logic
@@ -229,9 +352,9 @@ run_steamcmd_with_retry() {
     log_info "Attempt $attempt of $max_retries"
 
     # Run SteamCMD and capture output
-    cd /home/gameserver/steamcmd
-    ./steamcmd.sh +force_install_dir "$SERVER_FILES_DIR" +login anonymous +app_update 2430930 validate +quit 2>&1 | tee "$STEAMCMD_LOG"
-    local exit_code="${PIPESTATUS[0]}"
+    cd "$ASA_HOME"/steamcmd
+    run_child run_steamcmd
+    local exit_code=$?
 
     # Check if successful
     if [ "$exit_code" -eq 0 ]; then
@@ -290,7 +413,7 @@ run_steamcmd_with_retry() {
     # Calculate delay with exponential backoff
     local delay=$((base_delay * attempt))
     log_info "Waiting ${delay}s before retry..."
-    sleep "$delay"
+    run_child sleep "$delay"
 
     attempt=$((attempt + 1))
   done
@@ -315,10 +438,11 @@ log_info "SteamCMD retry configuration: Max retries=$STEAMCMD_MAX_RETRIES, Delay
 log_stage "2" "SteamCMD Setup"
 
 # download steamcmd if necessary
-if [ ! -d "/home/gameserver/steamcmd/linux32" ]; then
+if [ ! -d "$ASA_HOME/steamcmd/linux32" ]; then
   log_info "SteamCMD not found - downloading installer..."
-  cd /home/gameserver/steamcmd
-	wget https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz
+  cd "$ASA_HOME"/steamcmd
+  run_child wget --tries=5 --timeout=60 -O steamcmd_linux.tar.gz \
+    https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz
   log_info "Extracting SteamCMD..."
   tar xfvz steamcmd_linux.tar.gz
   log_success "SteamCMD installed successfully"
@@ -331,20 +455,33 @@ fi
 # ============================================================================
 
 log_stage "3" "Disk Space Verification"
-check_disk_space
+
+if update_needed; then
+  check_disk_space
+else
+  log_success "Skipped - no update due"
+fi
 
 # ============================================================================
 # STAGE 4: Server Files Download/Update
 # ============================================================================
 
 log_stage "4" "Server Files Download/Update"
-log_info "Downloading/updating ARK: Survival Ascended server files (AppID: 2430930)"
-log_info "This may take a while depending on your internet connection..."
 
-# download/update server files with retry logic
-if ! run_steamcmd_with_retry; then
-  log_error "FATAL: Unable to download/update server files after all retry attempts"
-  exit 203
+if ! update_needed; then
+  log_success "Game files are current for update key $ASA_UPDATE_KEY - skipping SteamCMD"
+else
+  log_info "Downloading/updating ARK: Survival Ascended server files (AppID: 2430930)"
+  log_info "This may take a while depending on your internet connection..."
+  if run_steamcmd_with_retry; then
+    [ -n "$ASA_UPDATE_KEY" ] && echo "$ASA_UPDATE_KEY" > "$UPDATE_MARKER"
+  elif game_installed; then
+    # A Steam outage must not keep a working server down
+    log_warning "Update failed - starting the version that is already installed"
+  else
+    log_error "FATAL: Unable to download/update server files after all retry attempts"
+    finish 203
+  fi
 fi
 
 # ============================================================================
@@ -364,16 +501,12 @@ log_stage "5" "Proton Installation"
 PROTON_VERSION="10-17"
 PROTON_DIR_NAME="GE-Proton$PROTON_VERSION"
 PROTON_ARCHIVE_NAME="$PROTON_DIR_NAME.tar.gz"
-STEAM_COMPAT_DATA=/home/gameserver/server-files/steamapps/compatdata
-STEAM_COMPAT_DIR=/home/gameserver/Steam/compatibilitytools.d
+STEAM_COMPAT_DATA=$ASA_HOME/server-files/steamapps/compatdata
+STEAM_COMPAT_DIR=$ASA_HOME/Steam/compatibilitytools.d
 ASA_COMPAT_DATA=$STEAM_COMPAT_DATA/2430930
-ASA_BINARY_DIR="/home/gameserver/server-files/ShooterGame/Binaries/Win64"
-START_PARAMS_FILE="/home/gameserver/server-files/start-parameters"
-MODS="$(/usr/local/bin/cli-asa-mods)"
-
-# Interpolate environment variables in ASA_START_PARAMS
-# This allows using ${ENV_VAR} syntax in start parameters for secrets
-ASA_START_PARAMS=$(envsubst <<< "$ASA_START_PARAMS")
+ASA_BINARY_DIR="$ASA_HOME/server-files/ShooterGame/Binaries/Win64"
+START_PARAMS_FILE="$ASA_HOME/server-files/start-parameters"
+MODS="$("$(dirname "$ASA_CTRL")/cli-asa-mods")"
 
 ASA_START_PARAMS="$ASA_START_PARAMS $MODS"
 ASA_BINARY_NAME="ArkAscendedServer.exe"
@@ -390,12 +523,12 @@ if [ ! -d "$STEAM_COMPAT_DIR/$PROTON_DIR_NAME" ]; then
   mkdir -p $STEAM_COMPAT_DIR
   log_info "Proton not found - downloading GE-Proton$PROTON_VERSION..."
   log_info "This might take a while (~400-500MB download)..."
-  wget -P /tmp https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton$PROTON_VERSION/GE-Proton$PROTON_VERSION.tar.gz
+  run_child wget --tries=5 --timeout=60 -O "/tmp/$PROTON_ARCHIVE_NAME" https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton$PROTON_VERSION/GE-Proton$PROTON_VERSION.tar.gz
   EXIT_CODE=$?
 
   if [ $EXIT_CODE -ne 0 ]; then
     log_error "Failed to download Proton (exit code: $EXIT_CODE)"
-    exit 200
+    finish 200
   fi
 
   log_info "Download complete - verifying SHA512 checksum..."
@@ -404,13 +537,20 @@ if [ ! -d "$STEAM_COMPAT_DIR/$PROTON_DIR_NAME" ]; then
   if [ $? -ne 0 ]; then
     log_error "Proton checksum verification failed!"
     log_error "Downloaded file may be corrupted or tampered with"
-    exit 201
+    finish 201
   fi
 
   log_success "Checksum verified"
   log_info "Extracting Proton to $STEAM_COMPAT_DIR..."
-  tar -xf /tmp/$PROTON_ARCHIVE_NAME -C $STEAM_COMPAT_DIR
-  rm /tmp/$PROTON_ARCHIVE_NAME
+  # Rename into place at the end: a half-extracted Proton would count as installed forever
+  rm -rf "$STEAM_COMPAT_DIR/.partial"
+  mkdir "$STEAM_COMPAT_DIR/.partial"
+  if ! run_child tar -xf "/tmp/$PROTON_ARCHIVE_NAME" -C "$STEAM_COMPAT_DIR/.partial" ||
+    ! mv "$STEAM_COMPAT_DIR/.partial/$PROTON_DIR_NAME" "$STEAM_COMPAT_DIR/"; then
+    log_error "Failed to extract Proton"
+    finish 204
+  fi
+  rm -rf "$STEAM_COMPAT_DIR/.partial" "/tmp/$PROTON_ARCHIVE_NAME"
   log_success "Proton GE-$PROTON_VERSION installed successfully"
 else
   log_success "Proton GE-$PROTON_VERSION already installed"
@@ -426,7 +566,13 @@ log_stage "6" "Compatibility Layer Setup"
 if [ ! -d "$ASA_COMPAT_DATA" ]; then
   log_info "Creating Wine prefix for ARK: Survival Ascended..."
   mkdir -p $STEAM_COMPAT_DATA
-  cp -r $STEAM_COMPAT_DIR/$PROTON_DIR_NAME/files/share/default_pfx $ASA_COMPAT_DATA
+  # Same as for Proton: never leave a half-copied prefix behind
+  rm -rf "$ASA_COMPAT_DATA.partial"
+  if ! run_child cp -r "$STEAM_COMPAT_DIR/$PROTON_DIR_NAME/files/share/default_pfx" "$ASA_COMPAT_DATA.partial" ||
+    ! mv "$ASA_COMPAT_DATA.partial" "$ASA_COMPAT_DATA"; then
+    log_error "Failed to create the Wine prefix"
+    finish 205
+  fi
   log_success "Wine prefix created at $ASA_COMPAT_DATA"
 else
   log_success "Wine prefix already exists"
@@ -434,7 +580,7 @@ fi
 
 log_info "Setting up Proton environment variables..."
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
-export STEAM_COMPAT_CLIENT_INSTALL_PATH=/home/gameserver/Steam
+export STEAM_COMPAT_CLIENT_INSTALL_PATH=$ASA_HOME/Steam
 export STEAM_COMPAT_DATA_PATH=$ASA_COMPAT_DATA
 log_success "Environment configured"
 
@@ -491,4 +637,27 @@ else
 fi
 log_info ""
 
-$STEAM_COMPAT_DIR/$PROTON_DIR_NAME/proton run $LAUNCH_BINARY_NAME $ASA_START_PARAMS
+# Unquoted on purpose: the game expects the parameters as separate words. "?" must not glob.
+set -f
+# shellcheck disable=SC2086
+"$STEAM_COMPAT_DIR/$PROTON_DIR_NAME/proton" run "$LAUNCH_BINARY_NAME" $ASA_START_PARAMS &
+GAME_PID=$!
+set +f
+
+# A signal ends "wait" early, so keep waiting until the game is really gone
+while kill -0 "$GAME_PID" 2>/dev/null; do
+  wait "$GAME_PID"
+  GAME_EXIT_CODE=$?
+done
+
+if [ "$STOPPING" = 1 ]; then
+  log_success "Server stopped"
+  finish 0
+fi
+
+log_error "The game ended by itself (exit code: $GAME_EXIT_CODE)"
+if [ "$SECONDS" -lt "$MIN_UPTIME_SECONDS" ]; then
+  log_warning "That was soon after the start - game files will be checked on the next start"
+  rm -f "$UPDATE_MARKER"
+fi
+finish "$GAME_EXIT_CODE"

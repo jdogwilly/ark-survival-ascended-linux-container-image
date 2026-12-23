@@ -32,10 +32,35 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # Job 1b: Unit tests, and start_server with stand-ins for SteamCMD, Proton and the game
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5
+        with:
+          persist-credentials: false
+
+      - name: Test asa-ctrl
+        working-directory: root/usr/share/asa-ctrl
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet -e '.[dev]'
+          /tmp/venv/bin/pytest
+
+      - name: Test start_server
+        run: |
+          shellcheck --severity=error root/usr/bin/start_server
+          shellcheck tests/start_server.test.sh
+          tests/start_server.test.sh
+
   # Job 2: Build image for Pull Requests (no push)
   build:
     if: github.event_name == 'pull_request'
-    needs: validate
+    needs: [validate, test]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -190,7 +215,7 @@ jobs:
   build-and-push:
     # Publish only from main or v* tags (tag creation is admin-only by ruleset).
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    needs: validate
+    needs: [validate, test]
     runs-on: ubuntu-latest
     # GITHUB_TOKEN gets no package access: the push uses GHCR_PUBLISH_TOKEN, a
     # classic PAT (write:packages) that only the `release` environment holds.
@@ -232,7 +257,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
             type=raw,value=${{ steps.version.outputs.version }}
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' && !contains(steps.version.outputs.version, '-') }}
 
       - name: Build and push Docker image
         id: build

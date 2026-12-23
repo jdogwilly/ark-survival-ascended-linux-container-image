@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.0-rc.1]
+
+### Added
+- `asa-ctrl alive`, `asa-ctrl players` and `asa-ctrl stop` for probes and shutdown hooks
+- `ASA_UPDATE_KEY` to update the game only on request instead of on every start
+- Time limits for RCON (`asa-ctrl rcon --timeout`) and SteamCMD (`STEAMCMD_TIMEOUT`)
+
+### Changed
+- Stopping the container saves the world and exits the game. A stop during a download takes effect at once
+- When the Steam update fails, the installed version is started
+- Low disk space no longer blocks a server that is already installed
+- `latest` is not moved by release candidates
+
+### Fixed
+- An interrupted first start could leave a half-extracted Proton or Wine prefix that was then used forever
+- The cleanup after SteamCMD errors deleted Proton as well
+- `asa-ctrl` waited forever for a frozen server, and could misread answers that arrived in pieces
+
+### Security
+- Server and admin passwords no longer appear in the container log
+
+## [Changes before 1.19.0]
+
 ### Added
 - TO-DO.md roadmap documenting planned improvements and best practices
 - .dockerignore file to reduce build context size and improve build performance
