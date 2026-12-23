@@ -406,8 +406,9 @@ run_steamcmd_with_retry() {
       log_warning "SteamCMD exited with code: $exit_code"
     fi
 
-    # Once game files are being replaced, the old version is no longer complete
-    grep -q ") committing" "$STEAMCMD_LOG" && rm -f "$APPMANIFEST_COPY"
+    # Once game files are being replaced, the old version is no longer complete. SteamCMD does not
+    # always print "committing", so the step before it counts too.
+    grep -qE '\) (verifying update|committing)' "$STEAMCMD_LOG" && rm -f "$APPMANIFEST_COPY"
 
     # It ended by itself without working on the files, for example because Steam is down. That says
     # nothing about the download state, and repeating it must not throw a partial download away.

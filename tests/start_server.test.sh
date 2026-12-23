@@ -129,7 +129,7 @@ check "outdated installation: updated on the third attempt" "$calls" "steamcmd|s
 fails="echo '\"StateFlags\" \"1026\"' >\"\$m\"; echo 'state is 0x402 after update job'; exit 8"
 outdated "$fails"
 check "outdated installation: started if the repair fails too" "$calls" "steamcmd|steamcmd|steamcmd|steamcmd|game|"
-outdated "echo ' Update state (0x101) committing, progress: 5.00'; $fails" >/dev/null
+outdated "echo ' Update state (0x81) verifying update, progress: 5.00'; $fails" >/dev/null
 check "outdated installation: not started once files were replaced" "$code $calls" "203 steamcmd|steamcmd|steamcmd|steamcmd|"
 
 damaged 'echo "FAILED (No Connection)"; exit 5'; export STEAMCMD_MAX_RETRIES=4; start; finish
