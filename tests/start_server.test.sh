@@ -96,6 +96,33 @@ setup; stub "$ASA_HOME/steamcmd/steamcmd.sh" 'echo steamcmd >>"$T/calls"; exec s
 start; until_called '^game'; touch "$T/quit"; finish
 check "SteamCMD hangs: gives up and starts the installed version" "$calls" "steamcmd|steamcmd|game|"
 
+# A damaged download state: SteamCMD works again only once it is gone
+damaged() { # what SteamCMD does while the state is damaged
+  setup; mkdir -p "$files/steamapps/downloading" "$files/steamapps/compatdata/keep"
+  echo '"StateFlags" "1026"' >"$files/steamapps/appmanifest_2430930.acf"
+  stub "$ASA_HOME/steamcmd/steamcmd.sh" "echo steamcmd >>\"\$T/calls\"
+    [ -e '$files/steamapps/downloading' ] || { echo '\"StateFlags\" \"4\"' >'$files/steamapps/appmanifest_2430930.acf'; exit 0; }
+    $1"
+}
+damaged 'exec sleep 30'
+for _ in 1 2; do start; until_called '^steamcmd'; kill -TERM "$pid"; finish; done
+start; until_called '^game'; touch "$T/quit"; finish
+check "stuck update: repaired after two restarts" "$calls" "steamcmd|game|"
+check "stuck update: keeps the Wine prefixes" "$(ls "$files/steamapps/compatdata" | tr '\n' ' ')" "2430930 keep "
+check "stuck update: the count starts over" "$(ls "$files/.update-attempts" 2>&1 | grep -c 'No such')" 1
+
+damaged 'echo "Error! App 2430930 state is 0x402 after update job."; exit 8'; export STEAMCMD_MAX_RETRIES=3
+start; until_called '^game'; touch "$T/quit"; finish
+check "failing update: repaired on the third attempt" "$calls" "steamcmd|steamcmd|steamcmd|game|"
+
+damaged 'echo "FAILED (No Connection)"; exit 5'; export STEAMCMD_MAX_RETRIES=4; start; finish
+check "Steam outage: keeps a partial download" "$code $(ls "$files/steamapps" | tr '\n' ' ')" \
+  "203 appmanifest_2430930.acf compatdata downloading "
+
+setup; stub "$ASA_HOME/steamcmd/steamcmd.sh" 'echo steamcmd >>"$T/calls"; exec sleep 30'; export STEAMCMD_TIMEOUT=1 STEAMCMD_MAX_RETRIES=4
+start; until_called '^game'; touch "$T/quit"; finish
+check "stuck update: an intact installation is not touched" "$(cat "$files/steamapps/appmanifest_2430930.acf")" '"StateFlags"		"4"'
+
 setup; FREE_KB=1 start; until_called '^game'; touch "$T/quit"; finish
 check "disk: low space does not stop an installed game" "$calls" "steamcmd|game|"
 rm "$files/steamapps/appmanifest_2430930.acf"; rm "$T/calls"; FREE_KB=1 start; wait "$pid"

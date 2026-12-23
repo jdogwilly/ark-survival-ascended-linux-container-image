@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.0-rc.2]
+
+### Fixed
+- An update that hangs or fails the same way every time repairs itself on the third attempt, also when the container is restarted in between
+
 ## [1.19.0-rc.1]
 
 ### Added
