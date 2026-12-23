@@ -4,7 +4,7 @@
 import argparse
 import sys
 
-from . import rcon, mods, exit_codes
+from . import rcon, mods, server, exit_codes
 from .errors import (
     RconAuthenticationError,
     RconPasswordNotFoundError,
@@ -41,7 +41,7 @@ def handle_rcon_command(args: argparse.Namespace) -> None:
         password = rcon.identify_password()
         port = rcon.identify_port()
 
-        response = rcon.exec_command('127.0.0.1', port, args.exec, password)
+        response = rcon.exec_command('127.0.0.1', port, args.exec, password, timeout=args.timeout)
 
         if response.type == rcon.PacketType.RESPONSE_VALUE:
             print(response.body)
@@ -123,6 +123,25 @@ def handle_mods_command(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def handle_server_command(args: argparse.Namespace) -> None:
+    """Handle 'alive', 'players' and 'stop'. Meant for probes and shutdown hooks."""
+    try:
+        if args.command == 'alive':
+            if not server.is_running():
+                exit_with_error("the game process is not running", exit_codes.SERVER_NOT_RUNNING)
+            if not server.answers(args.timeout):
+                exit_with_error("the game is running but does not answer RCON", exit_codes.SERVER_UNRESPONSIVE)
+        elif args.command == 'players':
+            count = server.players(args.timeout)
+            print(count)
+            if count == 'unresponsive':
+                sys.exit(exit_codes.SERVER_UNRESPONSIVE)
+        elif not server.stop(args.warn):
+            exit_with_error("the server did not take the commands, nothing was saved", exit_codes.SERVER_UNRESPONSIVE)
+    except (RconPasswordNotFoundError, RconNotEnabledError) as e:
+        exit_with_error(f"RCON is not usable: {e}", exit_codes.RCON_NOT_ENABLED)
+
+
 def main() -> None:
     """Main entry point for the CLI."""
     parser = argparse.ArgumentParser(
@@ -141,6 +160,36 @@ def main() -> None:
         '--exec',
         type=str,
         help='RCON command to execute (e.g., "saveworld")'
+    )
+
+    rcon_parser.add_argument(
+        '--timeout',
+        type=float,
+        default=rcon.DEFAULT_TIMEOUT,
+        metavar='SECONDS',
+        help='How long to wait for an answer (default: %(default)s)'
+    )
+
+    # Probe and shutdown subcommands
+    for name, help_text in (
+        ('alive', 'Fail when the game process is gone or no longer answers RCON'),
+        ('players', 'Print the number of players online, "unknown" or "unresponsive"'),
+    ):
+        probe_parser = subparsers.add_parser(name, help=help_text)
+        probe_parser.add_argument(
+            '--timeout',
+            type=float,
+            default=server.PROBE_TIMEOUT,
+            metavar='SECONDS',
+            help='How long the server may take to answer (default: %(default)s)'
+        )
+    stop_parser = subparsers.add_parser('stop', help='Warn players, save the world and exit the game')
+    stop_parser.add_argument(
+        '--warn',
+        type=float,
+        default=0,
+        metavar='SECONDS',
+        help='Warn in chat and wait this long, if anyone is online (default: %(default)s)'
     )
 
     # Mods subcommand
@@ -168,6 +217,8 @@ def main() -> None:
         handle_rcon_command(args)
     elif args.command == 'mods':
         handle_mods_command(args)
+    elif args.command in ('alive', 'players', 'stop'):
+        handle_server_command(args)
     else:
         parser.print_help()
         sys.exit(0)

@@ -15,6 +15,10 @@ from .errors import (
 )
 
 
+# Generous, because SaveWorld answers only once a large world is written.
+DEFAULT_TIMEOUT = 120.0
+
+
 # RCON packet types (Valve RCON protocol)
 class PacketType:
     """RCON packet type constants."""
@@ -61,6 +65,17 @@ def send_packet(sock: socket.socket, data: str, packet_type: int) -> RconPacket:
     return receive_packet(sock)
 
 
+def _receive_exactly(sock: socket.socket, length: int) -> bytes:
+    """Read exactly `length` bytes. TCP may deliver a packet in pieces."""
+    data = b''
+    while len(data) < length:
+        chunk = sock.recv(length - len(data))
+        if not chunk:
+            raise ConnectionError("Connection closed while receiving a packet")
+        data += chunk
+    return data
+
+
 def receive_packet(sock: socket.socket) -> RconPacket:
     """
     Receive an RCON packet from the socket.
@@ -71,22 +86,9 @@ def receive_packet(sock: socket.socket) -> RconPacket:
     Returns:
         The received packet
     """
-    # Read packet header (12 bytes: size, id, type)
-    header = sock.recv(12)
-    if len(header) < 12:
-        raise ConnectionError("Failed to receive complete packet header")
-
-    size, packet_id, packet_type = struct.unpack('<iii', header)
-
-    # Read packet body (size - 8 bytes for id and type - 2 bytes for null terminators)
-    body_size = size - 8
-    body_data = b''
-
-    while len(body_data) < body_size:
-        chunk = sock.recv(body_size - len(body_data))
-        if not chunk:
-            raise ConnectionError("Connection closed while receiving packet body")
-        body_data += chunk
+    # Header: size, id, type. The size does not include itself.
+    size, packet_id, packet_type = struct.unpack('<iii', _receive_exactly(sock, 12))
+    body_data = _receive_exactly(sock, size - 8)
 
     # Body ends with two null bytes, extract the actual body (first null-terminated string)
     body = body_data.rstrip(b'\x00').decode('utf-8', errors='replace')
@@ -114,7 +116,8 @@ def exec_command(
     rcon_port: int,
     rcon_command: str,
     password: str,
-    check_enabled: bool = True
+    check_enabled: bool = True,
+    timeout: float = DEFAULT_TIMEOUT
 ) -> RconPacket:
     """
     Execute an RCON command on the server.
@@ -125,6 +128,8 @@ def exec_command(
         rcon_command: The command to execute
         password: The RCON password
         check_enabled: Whether to check if RCON is enabled before connecting (default: True)
+        timeout: Seconds to wait for each answer. A frozen server accepts the connection
+            but never answers, so waiting without a limit would block forever
 
     Returns:
         The response packet
@@ -141,6 +146,7 @@ def exec_command(
         )
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
 
     try:
         sock.connect((server_ip, rcon_port))
