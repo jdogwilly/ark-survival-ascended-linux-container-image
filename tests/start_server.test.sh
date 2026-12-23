@@ -96,6 +96,20 @@ setup; stub "$ASA_HOME/steamcmd/steamcmd.sh" 'echo steamcmd >>"$T/calls"; exec s
 start; until_called '^game'; touch "$T/quit"; finish
 check "SteamCMD hangs: gives up and starts the installed version" "$calls" "steamcmd|steamcmd|game|"
 
+# The game log is a file. The game renames the old one and crashes right after writing the new one.
+for old in renamed emptied missing; do
+  setup; log="$files/ShooterGame/Saved/Logs/ShooterGame.log"
+  [ "$old" = missing ] || { mkdir -p "${log%/*}"; seq -f 'previous run %g' 500 >"$log"; }
+  [ "$old" = renamed ] && rename="mv '$log' '$log.old';" || rename=""
+  stub "$proton/proton" "echo game >>\"\$T/calls\"; sleep 0.5; $rename
+    printf 'Commandline: Map?ServerPassword=%s?x\r\nFatal error!\r\n' \"\$SERVER_PASSWORD\" >'$log'; exit 3"
+  start; finish
+  check "game log: shown until the end, masked ($old)" \
+    "$code $(grep -A1 '^Commandline' "$T/out" | tr '\n' '|')" "3 Commandline: Map?ServerPassword=****?x|Fatal error!|"
+  check "game log: without the previous run ($old)" "$(grep -c 'previous run' "$T/out")" 0
+  check "game log: tail does not stay behind ($old)" "$(pgrep -fc "tail .*$T" || true)" 0
+done
+
 # A damaged download state: SteamCMD works again only once it is gone
 damaged() { # what SteamCMD does while the state is damaged
   setup; mkdir -p "$files/steamapps/downloading" "$files/steamapps/compatdata/keep"

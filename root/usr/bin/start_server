@@ -45,7 +45,8 @@ ASA_START_PARAMS=$(envsubst <<< "$ASA_START_PARAMS")
 # Hides the passwords in everything this script and the game print. The game logs its full
 # command line, so masking only our own messages would not be enough.
 mask_secrets() {
-  local script='s/((Server|ServerAdmin|Spectator)Password=)("[^"]*"|[^? "]*)/\1****/gI'
+  # The game writes Windows line endings
+  local script='s/\r$//;s/((Server|ServerAdmin|Spectator)Password=)("[^"]*"|[^? "]*)/\1****/gI'
   local value
   for value in "$SERVER_PASSWORD" "$ADMIN_PASSWORD"; do
     # Masking a very short value would garble unrelated text
@@ -61,6 +62,11 @@ exec > >(mask_secrets) 2>&1
 MASK_PID=$!
 
 finish() {
+  if [ -n "$LOG_PID" ]; then
+    # Time to pick up the last lines of the game
+    sleep 1
+    kill "$LOG_PID" 2>/dev/null
+  fi
   # Let the last lines through the filter before the container ends
   exec >&- 2>&-
   # Not longer than 5 seconds: leftover Wine processes can keep the output open
@@ -78,6 +84,7 @@ STOP_KILL_SECONDS="${STOP_KILL_SECONDS:-90}"
 STOPPING=0
 GAME_PID=""
 CHILD_PID=""
+LOG_PID=""
 
 # Bash runs a trap only once the foreground command ends. Without this, a stop during a long
 # download is ignored until the container is killed.
@@ -682,6 +689,14 @@ else
   log_info "steamclient64.dll not present (expected)"
 fi
 log_info ""
+
+# The game writes its log only to a file. Show it here too, without the previous run (-n 0).
+# Follow the name (-F): the game replaces the file on every start. No --pid: tail then loses
+# the log of a game that crashes right after it started.
+GAME_LOG="$SERVER_FILES_DIR/ShooterGame/Saved/Logs/ShooterGame.log"
+mkdir -p "${GAME_LOG%/*}"
+tail -n 0 -s 0.2 -F "$GAME_LOG" 2>/dev/null &
+LOG_PID=$!
 
 # Unquoted on purpose: the game expects the parameters as separate words. "?" must not glob.
 set -f
