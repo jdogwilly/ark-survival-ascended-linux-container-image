@@ -435,6 +435,8 @@ docker exec -t asa-server asa-ctrl rcon --exec 'saveworld'
 
 If Steam is unreachable, the version that is already installed is started. If an update hangs or fails twice in a row, the third attempt discards the unfinished download and checks the game files again. This also counts across container restarts. Passwords are replaced by `****` in the container log.
 
+The container log also shows the log of the game while it runs. The file itself, `server-files/ShooterGame/Saved/Logs/ShooterGame.log`, still contains the passwords in plain text, so do not share it.
+
 `asa-ctrl` has three commands for scripts and probes:
 
 ```bash

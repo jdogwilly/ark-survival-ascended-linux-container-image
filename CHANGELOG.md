@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.0-rc.3]
+
+### Added
+- The container log now includes the log of the game (`ShooterGame.log`), with the passwords masked
+
 ## [1.19.0-rc.2]
 
 ### Fixed
