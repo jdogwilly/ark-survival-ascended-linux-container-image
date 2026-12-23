@@ -108,16 +108,16 @@ damaged 'exec sleep 30'
 for _ in 1 2; do start; until_called '^steamcmd'; kill -TERM "$pid"; finish; done
 start; until_called '^game'; touch "$T/quit"; finish
 check "stuck update: repaired after two restarts" "$calls" "steamcmd|game|"
-check "stuck update: keeps the Wine prefixes" "$(ls "$files/steamapps/compatdata" | tr '\n' ' ')" "2430930 keep "
-check "stuck update: the count starts over" "$(ls "$files/.update-attempts" 2>&1 | grep -c 'No such')" 1
+check "stuck update: keeps the Wine prefixes" "$(cd "$files/steamapps/compatdata" && echo ./*)" "./2430930 ./keep"
+check "stuck update: the count starts over" "$([ -e "$files/.update-attempts" ] || echo gone)" gone
 
 damaged 'echo "Error! App 2430930 state is 0x402 after update job."; exit 8'; export STEAMCMD_MAX_RETRIES=3
 start; until_called '^game'; touch "$T/quit"; finish
 check "failing update: repaired on the third attempt" "$calls" "steamcmd|steamcmd|steamcmd|game|"
 
 damaged 'echo "FAILED (No Connection)"; exit 5'; export STEAMCMD_MAX_RETRIES=4; start; finish
-check "Steam outage: keeps a partial download" "$code $(ls "$files/steamapps" | tr '\n' ' ')" \
-  "203 appmanifest_2430930.acf compatdata downloading "
+check "Steam outage: keeps a partial download" "$code $(cd "$files/steamapps" && echo ./*)" \
+  "203 ./appmanifest_2430930.acf ./compatdata ./downloading"
 
 setup; stub "$ASA_HOME/steamcmd/steamcmd.sh" 'echo steamcmd >>"$T/calls"; exec sleep 30'; export STEAMCMD_TIMEOUT=1 STEAMCMD_MAX_RETRIES=4
 start; until_called '^game'; touch "$T/quit"; finish
