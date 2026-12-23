@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.19.0-rc.2]
 
 ### Fixed
-- An update that hangs or fails the same way every time repairs itself on the third attempt, also when the container is restarted in between
+- An update that hangs or fails the same way every time repairs itself on the third attempt, also when the container is restarted in between. This includes installations that were not updated for a long time (error 0x6)
+- When the Steam update fails, the installed version is now also started if Steam had already found an update
 
 ## [1.19.0-rc.1]
 

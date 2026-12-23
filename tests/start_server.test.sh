@@ -115,6 +115,23 @@ damaged 'echo "Error! App 2430930 state is 0x402 after update job."; exit 8'; ex
 start; until_called '^game'; touch "$T/quit"; finish
 check "failing update: repaired on the third attempt" "$calls" "steamcmd|steamcmd|steamcmd|game|"
 
+# An old installation: Steam knows an update, but denies access to the manifest of the installed build
+outdated() { # what SteamCMD does without the old manifest
+  setup; export STEAMCMD_MAX_RETRIES=4
+  stub "$ASA_HOME/steamcmd/steamcmd.sh" "echo steamcmd >>\"\$T/calls\"; m='$files/steamapps/appmanifest_2430930.acf'
+    if [ -e \"\$m\" ] && ! grep -q 1026 \"\$m\"; then echo '\"StateFlags\" \"6\"' >\"\$m\"
+      echo \"Error! App '2430930' state is 0x6 after update job.\"; exit 8; fi
+    $1"
+  start; until_called '^game'; touch "$T/quit"; finish
+}
+outdated "echo '\"StateFlags\" \"4\"' >\"\$m\""
+check "outdated installation: updated on the third attempt" "$calls" "steamcmd|steamcmd|steamcmd|game|"
+fails="echo '\"StateFlags\" \"1026\"' >\"\$m\"; echo 'state is 0x402 after update job'; exit 8"
+outdated "$fails"
+check "outdated installation: started if the repair fails too" "$calls" "steamcmd|steamcmd|steamcmd|steamcmd|game|"
+outdated "echo ' Update state (0x101) committing, progress: 5.00'; $fails" >/dev/null
+check "outdated installation: not started once files were replaced" "$code $calls" "203 steamcmd|steamcmd|steamcmd|steamcmd|"
+
 damaged 'echo "FAILED (No Connection)"; exit 5'; export STEAMCMD_MAX_RETRIES=4; start; finish
 check "Steam outage: keeps a partial download" "$code $(cd "$files/steamapps" && echo ./*)" \
   "203 ./appmanifest_2430930.acf ./compatdata ./downloading"
