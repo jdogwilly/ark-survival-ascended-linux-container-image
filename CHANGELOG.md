@@ -7,23 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.19.0-rc.3]
-
-### Added
-- The container log now includes the log of the game (`ShooterGame.log`), with the passwords masked
-
-## [1.19.0-rc.2]
-
-### Fixed
-- An update that hangs or fails the same way every time repairs itself on the third attempt, also when the container is restarted in between. This includes installations that were not updated for a long time (error 0x6)
-- When the Steam update fails, the installed version is now also started if Steam had already found an update
-
-## [1.19.0-rc.1]
+## [1.19.0]
 
 ### Added
 - `asa-ctrl alive`, `asa-ctrl players` and `asa-ctrl stop` for probes and shutdown hooks
 - `ASA_UPDATE_KEY` to update the game only on request instead of on every start
 - Time limits for RCON (`asa-ctrl rcon --timeout`) and SteamCMD (`STEAMCMD_TIMEOUT`)
+- The container log now includes the log of the game (`ShooterGame.log`), with the passwords masked
 
 ### Changed
 - Stopping the container saves the world and exits the game. A stop during a download takes effect at once
@@ -32,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `latest` is not moved by release candidates
 
 ### Fixed
+- An update that hangs or fails the same way every time repairs itself on the third attempt, also when the container is restarted in between. This includes installations that were not updated for a long time (error 0x6)
 - An interrupted first start could leave a half-extracted Proton or Wine prefix that was then used forever
 - The cleanup after SteamCMD errors deleted Proton as well
 - `asa-ctrl` waited forever for a frozen server, and could misread answers that arrived in pieces
