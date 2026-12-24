@@ -72,7 +72,7 @@ ARG LIBFREETYPE6_VERSION="2.13.2+dfsg-1ubuntu0.2"
 # renovate: suite=noble depName=procps
 ARG PROCPS_VERSION="2:4.0.4-4ubuntu3.3"
 # renovate: suite=noble depName=locales
-ARG LOCALES_VERSION="2.39-0ubuntu8.13"
+ARG LOCALES_VERSION="2.39-0ubuntu8.14"
 # renovate: suite=noble depName=gettext-base
 ARG GETTEXT_BASE_VERSION="0.21-14ubuntu2"
 
